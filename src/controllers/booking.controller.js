@@ -134,7 +134,23 @@ async function createBooking(req, res) {
         });
       }
     }
-    if (!service.is_active || service.review_status !== "APPROVED") {
+    // An event that filled up is auto-deactivated (is_active=false). If the seat that
+    // filled it is this same parent's own unpaid hold, they must still be able to retry —
+    // that hold is replaced below, which frees the seat for them.
+    let ownHoldFillsEvent = false;
+    if (!service.is_active && service.cluster === "EVENT" && service.capacity && service.review_status === "APPROVED") {
+      const [booked, ownHold] = await Promise.all([
+        prisma.booking.count({
+          where: { service_id: service.id, status: { in: ["PENDING", "CONFIRMED", "PENDING_PAYMENT"] } },
+        }),
+        prisma.booking.findFirst({
+          where: { service_id: service.id, parent_id: req.user.id, status: "PENDING_PAYMENT" },
+          select: { id: true },
+        }),
+      ]);
+      ownHoldFillsEvent = !!ownHold && booked >= service.capacity;
+    }
+    if ((!service.is_active && !ownHoldFillsEvent) || service.review_status !== "APPROVED") {
       return res
         .status(400)
         .json({ error: "This service is no longer available" });
@@ -164,10 +180,13 @@ async function createBooking(req, res) {
     // trip below. The authoritative check (final race guard) is re-run
     // inside the transaction right before the booking commits.
     if (isEvent) {
+      // The parent's own unpaid hold (if any) is excluded: it is replaced further
+      // down, so it must not make a full event look full to the person holding it.
       const bookedCount = await prisma.booking.count({
         where: {
           service_id: service.id,
           status: { in: ["PENDING", "CONFIRMED", "PENDING_PAYMENT"] },
+          NOT: { parent_id: req.user.id, status: "PENDING_PAYMENT" },
         },
       });
       if (service.capacity && bookedCount >= service.capacity) {
@@ -326,6 +345,54 @@ async function createBooking(req, res) {
       return res
         .status(400)
         .json({ error: "Slot reservation does not match the selected time." });
+    }
+
+    // ── Replace this parent's own unpaid hold on the same booking ───────────
+    // A parent who left checkout (browser Back / closed tab) still has a
+    // PENDING_PAYMENT booking holding the slot for up to ~35 min, which would make
+    // this attempt fail on @@unique([expert_id, scheduled_at, parent_id]) with "slot
+    // no longer available". Release it now: cancel its PaymentIntent, then delete the
+    // row. Never release one whose payment is processing or already succeeded.
+    const staleHold = await prisma.booking.findFirst({
+      where: {
+        parent_id: req.user.id,
+        expert_id: expert.id,
+        service_id: service.id,
+        scheduled_at: scheduledDate,
+        status: "PENDING_PAYMENT",
+      },
+      select: { id: true, stripe_payment_intent_id: true },
+    });
+    if (staleHold) {
+      const inProgress = () => res.status(409).json({
+        error: "Your previous payment for this booking is still being processed. Please check My Bookings in a minute before trying again.",
+        payment_in_progress: true,
+      });
+      let releasable = true;
+      if (staleHold.stripe_payment_intent_id) {
+        try {
+          await stripe.paymentIntents.cancel(staleHold.stripe_payment_intent_id);
+        } catch (cancelErr) {
+          // Couldn't cancel: only safe to continue if Stripe confirms it's already
+          // cancelled / doesn't exist. Anything else (succeeded, processing, Stripe
+          // unreachable) → leave the booking alone; the webhook owns it.
+          let piStatus = null;
+          try {
+            piStatus = (await stripe.paymentIntents.retrieve(staleHold.stripe_payment_intent_id)).status;
+          } catch (retrieveErr) {
+            if (retrieveErr.code === "resource_missing") piStatus = "canceled";
+          }
+          releasable = piStatus === "canceled";
+          console.warn(
+            `[createBooking] Stale hold ${staleHold.id}: PI cancel failed (${cancelErr.message}) — PI status=${piStatus} releasable=${releasable}`,
+          );
+        }
+      }
+      if (!releasable) return inProgress();
+      // Status guard: if the webhook confirmed it between the cancel and now, delete nothing.
+      const deleted = await prisma.booking.deleteMany({ where: { id: staleHold.id, status: "PENDING_PAYMENT" } });
+      if (deleted.count === 0) return inProgress();
+      console.log(`[createBooking] Replaced stale unpaid hold booking=${staleHold.id} for parent=${req.user.id}`);
     }
 
     // ── Create booking + release lock atomically ────────────────────────────
