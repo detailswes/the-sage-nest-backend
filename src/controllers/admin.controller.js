@@ -144,7 +144,7 @@ async function listExperts(req, res) {
     business_info: true,
     services: { orderBy: { sort_order: "asc" } },
     // Real bookings only — an unpaid PENDING_PAYMENT checkout hold isn't one (and the Bookings tab list excludes it too).
-    _count: { select: { bookings: { where: { status: { in: ["CONFIRMED", "COMPLETED", "CANCELLED", "REFUNDED"] } } } } },
+    _count: { select: { bookings: { where: { status: { not: "PENDING_PAYMENT" } } } } },
   };
 
   const publicInclude = {
@@ -982,7 +982,7 @@ async function getExpertDetail(req, res) {
         services: { orderBy: { sort_order: "asc" }, include: { draft: true } },
         profile_draft: true,
         // Real bookings only — an unpaid PENDING_PAYMENT checkout hold isn't one (and the Bookings tab list excludes it too).
-    _count: { select: { bookings: { where: { status: { in: ["CONFIRMED", "COMPLETED", "CANCELLED", "REFUNDED"] } } } } },
+        _count: { select: { bookings: { where: { status: { not: "PENDING_PAYMENT" } } } } },
       },
     });
     if (!expert) return res.status(404).json({ error: "Expert not found" });
