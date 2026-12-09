@@ -16,6 +16,14 @@ const SESSION_FORMATS = [...SERVICE_FORMATS, 'BOTH'];
 const cascadesToServices = (sessionFormat) =>
   Boolean(sessionFormat) && sessionFormat !== 'BOTH';
 
+// Services the cascade may touch. Events are excluded: their format is set only
+// on the event itself (online or in-person), and it decides the venue and the
+// refund deadline. `cluster: null` is listed because `not` alone skips NULLs.
+const cascadeServiceWhere = (expertId) => ({
+  expert_id: expertId,
+  OR: [{ cluster: null }, { cluster: { not: 'EVENT' } }],
+});
+
 // Delivered at the parent's address, which the platform never stores — the
 // expert arranges it with the parent directly using the contact details shared
 // on the booking.
@@ -29,6 +37,7 @@ module.exports = {
   SERVICE_FORMATS,
   SESSION_FORMATS,
   cascadesToServices,
+  cascadeServiceWhere,
   isHomeVisit,
   usesExpertAddress,
 };

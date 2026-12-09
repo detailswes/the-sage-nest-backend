@@ -2,7 +2,7 @@ const prisma = require('../prisma/client');
 const { encryptIban, decryptIban } = require('../utils/encryption');
 const { uploadFile, deleteFile } = require('../utils/storage');
 const { syncExpert } = require('../services/webflow.service');
-const { SESSION_FORMATS, cascadesToServices } = require('../constants/format');
+const { SESSION_FORMATS, cascadesToServices, cascadeServiceWhere } = require('../constants/format');
 
 const VALID_SESSION_FORMATS = SESSION_FORMATS;
 
@@ -270,7 +270,7 @@ async function updateMyProfile(req, res) {
     // service individually, so we leave those untouched.
     if (cascadesToServices(session_format)) {
       await prisma.service.updateMany({
-        where: { expert_id: current.id },
+        where: cascadeServiceWhere(current.id),
         data:  { format: session_format },
       });
     }

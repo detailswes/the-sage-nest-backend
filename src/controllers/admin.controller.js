@@ -8,7 +8,7 @@ const prisma = require("../prisma/client");
 const webflowService = require("../services/webflow.service");
 const { createRefundWithFallback } = require("../utils/stripeRefund");
 const { getLegalDocLinks } = require("../utils/legalDocLinks");
-const { cascadesToServices } = require("../constants/format");
+const { cascadesToServices, cascadeServiceWhere } = require("../constants/format");
 const { refundTierPercent, refundTierLabel, isEventService } = require("../utils/refundPolicy");
 const {
   sendPasswordResetEmail,
@@ -1072,7 +1072,7 @@ async function approveProfileDraft(req, res) {
     // BOTH means the expert controls each service individually — leave untouched.
     if (cascadesToServices(session_format)) {
       await prisma.service.updateMany({
-        where: { expert_id: parseInt(id) },
+        where: cascadeServiceWhere(parseInt(id)),
         data:  { format: session_format },
       });
     }
@@ -1158,6 +1158,10 @@ async function approveService(req, res) {
             event_postcode: draft.event_postcode !== null ? draft.event_postcode : service.event_postcode,
             event_city: draft.event_city !== null ? draft.event_city : service.event_city,
             video_link: draft.video_link !== null ? draft.video_link : service.video_link,
+            // null = the draft predates these fields → keep what's live.
+            learning_points: draft.learning_points ?? service.learning_points,
+            baby_welcome: draft.baby_welcome ?? service.baby_welcome,
+            stroller_access: draft.stroller_access ?? service.stroller_access,
             // A draft only ever proposes video_link alongside other content —
             // if it actually changed what's live, the missing-link alert's
             // "already nagged" state must restart for the newly-live value.
@@ -1231,7 +1235,9 @@ async function listExpertBookings(req, res) {
     const bookings = await prisma.booking.findMany({
       where: {
         expert_id: parseInt(expertId),
-        status: { in: ["CONFIRMED", "CANCELLED", "REFUNDED"] },
+        // Same filter as the tab's count badge (_count.bookings) — every real
+        // booking, only unpaid checkout holds are hidden.
+        status: { not: "PENDING_PAYMENT" },
       },
       orderBy: { scheduled_at: "desc" },
       take: 20,
@@ -1255,9 +1261,9 @@ function computeRefundPolicy(booking) {
     : new Date();
   const h = (new Date(booking.scheduled_at).getTime() - ref.getTime()) / 3_600_000;
   const isEvent = isEventService(booking.service);
-  const policyPercent = refundTierPercent({ isEvent, hoursUntil: h });
+  const policyPercent = refundTierPercent({ isEvent, format: booking.format, hoursUntil: h });
   const policyAmount  = parseFloat((total * policyPercent / 100).toFixed(2));
-  const tier = refundTierLabel({ isEvent, hoursUntil: h });
+  const tier = refundTierLabel({ isEvent, format: booking.format, hoursUntil: h });
   return { policyPercent, policyAmount, tier, bookingTotal: total };
 }
 
@@ -1662,7 +1668,7 @@ async function adminCancelBooking(req, res) {
       const amount = parseFloat(booking.amount);
       const transferDone = booking.transfer_status === "completed";
       const hoursUntilSession = (booking.scheduled_at.getTime() - cancelledAt.getTime()) / (1000 * 60 * 60);
-      const tierAtCancellation = refundTierPercent({ isEvent: isEventService(booking.service), hoursUntil: hoursUntilSession });
+      const tierAtCancellation = refundTierPercent({ isEvent: isEventService(booking.service), format: booking.format, hoursUntil: hoursUntilSession });
       const refundPercent = Math.min(tierAtCancellation, booking.min_refund_percent);
       // Set by every branch where the refund email below does NOT go out, so the
       // parent still hears about the cancellation (and the calendar event is removed).
@@ -3076,11 +3082,11 @@ async function suspendParent(req, res) {
           cancelledBookings.push(bookingSummary(booking, { manualRequired: true }));
         } else if (booking.stripe_payment_intent_id) {
           // Funds not yet transferred — tiered refund, same rule as a parent
-          // cancelling directly (sessions: 24 h / 12 h tiers; events: 7-day rule —
+          // cancelling directly (sessions: 24 h / 12 h tiers; events: 48 h online / 7 days in-person —
           // see utils/refundPolicy.js), floored by the worst tier this booking
           // already reached via reschedule.
           const hoursUntilSession = (booking.scheduled_at.getTime() - Date.now()) / (1000 * 60 * 60);
-          const tierAtCancellation = refundTierPercent({ isEvent: isEventService(booking.service), hoursUntil: hoursUntilSession });
+          const tierAtCancellation = refundTierPercent({ isEvent: isEventService(booking.service), format: booking.format, hoursUntil: hoursUntilSession });
           const refundPercent = Math.min(tierAtCancellation, booking.min_refund_percent);
 
           let chargeId = booking.stripe_charge_id;

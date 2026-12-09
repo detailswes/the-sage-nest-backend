@@ -432,7 +432,9 @@ async function createBooking(req, res) {
             service_id: service.id,
             scheduled_at: scheduledDate,
             duration_minutes: service.duration_minutes,
-            format,
+            // An event's format is set by the expert, never chosen by the parent —
+            // and it decides the refund deadline (online 48 h, in-person 7 days).
+            format: isEvent && service.format ? service.format : format,
             status: isFreeBooking ? "CONFIRMED" : "PENDING_PAYMENT",
             amount: service.price,
             currency: currency.toUpperCase(),
@@ -981,11 +983,12 @@ async function reportImLate(req, res) {
 //
 // Events use a separate, simpler binary policy (client spec):
 //
-//   ≥ 7 days before the event    → full refund  (100%)
-//   < 7 days before the event, or a no-show → no refund (0%)
+//   Online event:    ≥ 48 h before   → full refund (100%)
+//   In-person event: ≥ 7 days before → full refund (100%)
+//   Later than that, or a no-show    → no refund   (0%)
 //
 // Edge-case rules:
-//   • Exactly 24 h / 7 days → treated as meeting the threshold (full refund)
+//   • Exactly 24 h / 48 h / 7 days → treated as meeting the threshold (full refund)
 //   • Exactly 12 h  → treated as ≥ 12 h  (50% refund, 1:1 sessions only)
 //   • No-show       → 0% (below the refund threshold; no active cancellation
 //                     issued by parent, so this is the natural fallthrough,
@@ -1040,7 +1043,7 @@ async function cancelBooking(req, res) {
     const isEvent = booking.service.cluster === "EVENT";
 
     // Determine refund tier. Boundaries are inclusive on the more-favourable side:
-    //   Events:      >= 7 days (168h) → 100%, else → 0% (binary, no 50% tier)
+    //   Events:      online >= 48 h, in-person >= 7 days → 100%, else → 0% (binary)
     //   1:1 sessions: >= 24 h → 100%, >= 12 h → 50%, < 12 h → 0%
     // min_refund_percent is the worst tier this booking ever reached across all
     // reschedules. Taking the minimum of the two values ensures a reschedule can
@@ -1048,7 +1051,7 @@ async function cancelBooking(req, res) {
     // rescheduled, the floor stays at 50% even if the new slot is far in the future.
     // (Events can't be rescheduled at all, so min_refund_percent stays at its
     // default of 100 for them and this min() is a no-op.)
-    const tierAtCancellation = refundTierPercent({ isEvent, hoursUntil: hoursUntilSession });
+    const tierAtCancellation = refundTierPercent({ isEvent, format: booking.format, hoursUntil: hoursUntilSession });
     const refundPercent = Math.min(
       tierAtCancellation,
       booking.min_refund_percent,

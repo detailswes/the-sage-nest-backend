@@ -27,7 +27,7 @@ const WORDING = {
     terms: "I have read and accept the Consumer Terms and the Cancellation and Rescheduling Policy.",
     eventTerms: "I have read and accept the Event Terms, which govern participation in the event, and the Consumer Terms, which govern the use of the platform.",
     eventWithdrawal: "I understand that this event takes place on a specific date and that the 14-day right of withdrawal does not apply. My cancellation options are shown in the summary and in the Event Terms.",
-    eventWithdrawalExpander: "By law, the 14-day right of withdrawal does not apply to events on a fixed date, because your place is reserved for you and cannot be reallocated at the last minute. You can still cancel with a full refund up to 7 days before.",
+    eventWithdrawalExpander: "By law, the 14-day right of withdrawal does not apply to events on a fixed date, because your place is reserved for you and cannot be reallocated at the last minute. You can still cancel with a full refund up to 48 hours before (online events) or up to 7 days before (in-person events).",
     healthConsentEvent: {
       label: "Consent to processing",
       body: "I expressly consent to Sage Nest processing health data relating to my booking in order to manage my participation in the event, event communications and the related payments. I understand I can withdraw my consent at any time.",
@@ -53,7 +53,7 @@ const WORDING = {
     terms: "Ho letto e accetto i Termini per il Consumatore e le Condizioni di Cancellazione e Modifica della Prenotazione.",
     eventTerms: "Ho letto e accetto i Termini Eventi, che regolano la partecipazione all'evento, e i Termini per il Consumatore, che regolano l'utilizzo della piattaforma.",
     eventWithdrawal: "Prendo atto che l'evento si svolge in una data specifica e che il diritto di recesso di 14 giorni non si applica (art. 59, comma 1, lett. n), Codice del Consumo). Le mie possibilità di cancellazione sono indicate nel riepilogo e nei Termini Eventi.",
-    eventWithdrawalExpander: "Per legge il diritto di recesso di 14 giorni non si applica agli eventi in una data fissa, perché il tuo posto viene riservato e non può essere riassegnato all'ultimo momento. Puoi comunque cancellare con rimborso totale fino a 7 giorni prima.",
+    eventWithdrawalExpander: "Per legge il diritto di recesso di 14 giorni non si applica agli eventi in una data fissa, perché il tuo posto viene riservato e non può essere riassegnato all'ultimo momento. Puoi comunque cancellare con rimborso totale fino a 48 ore prima (eventi online) o fino a 7 giorni prima (eventi in presenza).",
     healthConsentEvent: {
       label: "Consenso al trattamento",
       body: "Acconsento espressamente al trattamento da parte di Sage Nest dei dati sanitari relativi alla mia prenotazione, per gestire la partecipazione all'evento, le comunicazioni relative all'evento e i relativi pagamenti. Ho compreso di poter revocare il consenso in qualsiasi momento.",

@@ -1146,6 +1146,8 @@ async function deleteServiceFromWebflow(serviceId, webflowItemId) {
 //   • After creation we only touch fields the booking system owns — date/time, price,
 //     format, venue, description (on approved edits) and spots left / sold-out (also on the
 //     5-min job) — in BOTH locales, publishing only the locales she already published.
+//     Learning points (up to 6 heading/description pairs) and the Baby welcome / Stroller access
+//     switches are expert-entered and follow the same rules.
 //     Of those, only fields whose app-side value CHANGED since the last push are sent
 //     (webflow_pushed_fields), so a hand edit in the CMS survives unrelated edits.
 //     Images, topics, micro-hubs, co-hosts, FAQ etc. are never touched.
@@ -1177,7 +1179,36 @@ const EVENT_FIELD = {
   bookingLink:     'booking-link',
   expertsProfession: 'experts-profession',
   soldOut:         'sold-out-3', // Switch ("Sold out") — Webflow auto-suffixed the slug
+  babyWelcome:     'baby-welcome',    // Switch
+  strollerAccess:  'stroller-access', // Switch
+  // PlainText pairs: learning-point-heading-1…6 / learning-point-description-1…6
+  learningHeading:     (n) => `learning-point-heading-${n}`,
+  learningDescription: (n) => `learning-point-description-${n}`,
 };
+
+const EVENT_LEARNING_SLOTS = 6;
+
+// The six heading/description slots in the CMS, filled from 1 upwards; unused slots are
+// sent empty so removing a point in the app also clears it on the site.
+function learningPointFields(points) {
+  const list = Array.isArray(points) ? points : [];
+  const out = {};
+  for (let n = 1; n <= EVENT_LEARNING_SLOTS; n++) {
+    out[EVENT_FIELD.learningHeading(n)]     = list[n - 1]?.heading || '';
+    out[EVENT_FIELD.learningDescription(n)] = list[n - 1]?.description || '';
+  }
+  return out;
+}
+
+// Fields the client may already have filled in by hand in the CMS for events that never had
+// them in the app. An empty/off value for one of these is only sent once the app has pushed
+// it before (or when the event is brand new), so a sync can't wipe her manual entries.
+const EVENT_OPT_IN_FIELDS = new Set([
+  EVENT_FIELD.babyWelcome, EVENT_FIELD.strollerAccess,
+  ...Array.from({ length: EVENT_LEARNING_SLOTS }, (_, i) => EVENT_FIELD.learningHeading(i + 1)),
+  ...Array.from({ length: EVENT_LEARNING_SLOTS }, (_, i) => EVENT_FIELD.learningDescription(i + 1)),
+]);
+const isEmptyValue = (v) => v === null || v === undefined || v === '' || v === false;
 
 const EVENT_BOOKED_STATUSES = ['PENDING', 'CONFIRMED', 'PENDING_PAYMENT'];
 
@@ -1296,6 +1327,9 @@ function buildEventDetailFields(service, schema, localeKey) {
     [EVENT_FIELD.mapLink]:       !online && mapQuery ? `https://www.google.com/maps/search/${encodeURIComponent(mapQuery)}` : '',
     ...(service.description ? { [EVENT_FIELD.cardDescription]: flattenForSingleLine(service.description) } : {}),
     ...(formatId ? { [EVENT_FIELD.format]: formatId } : {}),
+    ...learningPointFields(service.learning_points),
+    [EVENT_FIELD.babyWelcome]:    service.baby_welcome === true,
+    [EVENT_FIELD.strollerAccess]: service.stroller_access === true,
   };
 }
 
@@ -1405,9 +1439,11 @@ async function syncEvent(serviceId, { source } = {}) {
         // client hand-edited in the CMS is left alone unless the app's own value for it changes.
         const details     = source === 'job' ? {} : buildEventDetailFields(service, schema, localeKey || 'EN');
         const previous    = service.webflow_pushed_fields?.[localeKey || 'default'];
-        const changed     = previous
-          ? Object.fromEntries(Object.entries(details).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(previous[k])))
-          : details;
+        const changed     = Object.fromEntries(Object.entries(details).filter(([k, v]) => {
+          // Never pushed + empty/off → leave whatever is in the CMS alone (see EVENT_OPT_IN_FIELDS).
+          if (EVENT_OPT_IN_FIELDS.has(k) && previous?.[k] === undefined && isEmptyValue(v)) return false;
+          return previous ? JSON.stringify(v) !== JSON.stringify(previous[k]) : true;
+        }));
         if (source !== 'job') pushed[localeKey || 'default'] = details;
         const fieldData   = pruneToSchema({
           ...changed,

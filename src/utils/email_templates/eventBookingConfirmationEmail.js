@@ -20,7 +20,7 @@ const COPY = {
     aboutHeading: "About the event",
     cancelHeading: "Can't make it?",
     cancelBody: "Please cancel from your account as soon as possible, so your place can go to another parent.",
-    cancelPaidBody: "If you cancel at least 7 days before the event, you will receive a full refund. After that, no refund is possible.",
+    cancelPaidBody: "Online events: you will receive a full refund if you cancel at least 48 hours before the event. In-person events: you will receive a full refund if you cancel at least 7 days before the event. After these deadlines, no refund is possible.",
     eventTermsLine: (url) =>
       `Full details are in the <a href="${url}" style="color:#445446;text-decoration:underline;font-weight:600;">Event Terms</a> you accepted at booking.`,
     button: "View booking in your dashboard",
@@ -46,7 +46,7 @@ const COPY = {
     aboutHeading: "L'evento",
     cancelHeading: "Non puoi più partecipare?",
     cancelBody: "Cancella la prenotazione dal tuo account il prima possibile, così il tuo posto può andare a un altro genitore.",
-    cancelPaidBody: "Se cancelli almeno 7 giorni prima dell'evento, riceverai il rimborso completo. Dopo questo termine non è previsto alcun rimborso.",
+    cancelPaidBody: "Eventi online: riceverai il rimborso completo se cancelli almeno 48 ore prima dell'evento. Eventi in presenza: riceverai il rimborso completo se cancelli almeno 7 giorni prima dell'evento. Dopo questi termini non è previsto alcun rimborso.",
     eventTermsLine: (url) =>
       `Tutti i dettagli sono nei <a href="${url}" style="color:#445446;text-decoration:underline;font-weight:600;">Termini per gli eventi</a> che hai accettato al momento della prenotazione.`,
     button: "Visualizza la prenotazione nella tua dashboard",
