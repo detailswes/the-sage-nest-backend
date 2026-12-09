@@ -157,6 +157,13 @@ model Service {
   // still missing inside the 36h window — stops the alert job from re-sending
   // every cycle until the link is added, which resets it back to false.
   video_link_alert_sent Boolean            @default(false)
+  // Events only: what attendees will learn — up to 6 { heading, description } pairs (at
+  // least 2 required, enforced in utils/eventLearningPoints.js) — and two family-friendly
+  // switches. Pushed to the Webflow Events collection (learning-point-*, baby-welcome,
+  // stroller-access).
+  learning_points     Json                 @default("[]")
+  baby_welcome        Boolean              @default(false)
+  stroller_access     Boolean              @default(false)
   sort_order          Int                  @default(0)
   currency            String               @default("EUR")
   review_status       ServiceReviewStatus  @default(PENDING_REVIEW)
@@ -203,6 +210,11 @@ model ServiceDraft {
   event_postcode    String?
   event_city        String?
   video_link        String?
+  // null = "not part of this draft" (drafts created before these existed) — approval then
+  // keeps the live value.
+  learning_points   Json?
+  baby_welcome      Boolean?
+  stroller_access   Boolean?
   status            DraftStatus     @default(PENDING_REVIEW)
   submitted_at      DateTime        @default(now())
   reviewed_at       DateTime?

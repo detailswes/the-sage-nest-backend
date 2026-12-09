@@ -21,9 +21,9 @@ const COPY = {
     refundOutcome0: () =>
       `As the cancellation was made less than 12 hours before the session, no refund has been issued.`,
     refundOutcome100Event: (amountStr) =>
-      `As the cancellation was made at least 7 days before the event, you have received a full refund of ${amountStr}.`,
+      `As the cancellation was made before the refund deadline (48 hours for online events, 7 days for in-person events), you have received a full refund of ${amountStr}.`,
     refundOutcome0Event: () =>
-      `As the cancellation was made less than 7 days before the event, no refund has been issued.`,
+      `As the cancellation was made after the refund deadline (48 hours for online events, 7 days for in-person events), no refund has been issued.`,
     refundOutcomeFreeEvent: () =>
       `This was a free event, so there is nothing to refund and no cancellation penalty applies.`,
     refundNote: "Please allow 5–10 business days for the refund to appear, depending on your bank.",
@@ -64,9 +64,9 @@ const COPY = {
     refundOutcome0: () =>
       `Poiché la cancellazione è avvenuta meno di 12 ore prima della sessione, non è stato emesso alcun rimborso.`,
     refundOutcome100Event: (amountStr) =>
-      `Poiché la cancellazione è avvenuta almeno 7 giorni prima dell'evento, hai ricevuto un rimborso integrale di ${amountStr}.`,
+      `Poiché la cancellazione è avvenuta entro il termine per il rimborso (48 ore per gli eventi online, 7 giorni per quelli in presenza), hai ricevuto un rimborso integrale di ${amountStr}.`,
     refundOutcome0Event: () =>
-      `Poiché la cancellazione è avvenuta meno di 7 giorni prima dell'evento, non è stato emesso alcun rimborso.`,
+      `Poiché la cancellazione è avvenuta dopo il termine per il rimborso (48 ore per gli eventi online, 7 giorni per quelli in presenza), non è stato emesso alcun rimborso.`,
     refundOutcomeFreeEvent: () =>
       `Si trattava di un evento gratuito, quindi non c'è nulla da rimborsare e non si applica alcuna penale di cancellazione.`,
     refundNote: "L'accredito potrà richiedere dai 5 ai 10 giorni lavorativi, a seconda della tua banca.",

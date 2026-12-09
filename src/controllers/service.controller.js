@@ -5,6 +5,7 @@ const { SERVICE_FORMATS } = require('../constants/format');
 const { countryKeyFromIso, sanitizeHomeVisitAreas } = require('../constants/homeVisitAreas');
 const { logAudit } = require('../utils/auditLog');
 const { zonedToUTC, parseWallClockDateTime } = require('../utils/timezone');
+const { normaliseLearningPoints } = require('../utils/eventLearningPoints');
 
 const VALID_FORMATS    = SERVICE_FORMATS;
 const VALID_CLUSTERS   = ['FOR_PARENTS', 'FOR_BABY', 'FOR_FAMILY', 'PACKAGE', 'GIFT', 'EVENT'];
@@ -99,6 +100,7 @@ async function createService(req, res) {
   const {
     title, description, duration_minutes, price, format, cluster, home_visit_areas,
     event_starts_at, capacity, event_venue_name, event_address, event_postcode, event_city, video_link,
+    learning_points, baby_welcome, stroller_access,
   } = req.body;
 
   if (!title || !description || !duration_minutes || price === undefined || price === null || price === '' || !format || !cluster) {
@@ -161,6 +163,14 @@ async function createService(req, res) {
     if (video_link && !/^https?:\/\/.+/i.test(video_link.trim())) {
       return res.status(400).json({ error: 'Video link must be a valid URL starting with http:// or https://.' });
     }
+  }
+
+  // Events must say what attendees will learn (at least 2 points, up to 6).
+  let learningPointsClean = [];
+  if (isEvent) {
+    const lp = normaliseLearningPoints(learning_points);
+    if (lp.error) return res.status(400).json({ error: lp.error });
+    learningPointsClean = lp.points;
   }
 
   try {
@@ -237,6 +247,9 @@ async function createService(req, res) {
         event_postcode: isEvent && format === 'IN_PERSON' ? event_postcode.trim() : null,
         event_city: isEvent && format === 'IN_PERSON' ? event_city.trim() : null,
         video_link: isEvent && video_link ? video_link.trim() : null,
+        learning_points: learningPointsClean,
+        baby_welcome: isEvent && baby_welcome === true,
+        stroller_access: isEvent && format === 'IN_PERSON' && stroller_access === true,
         is_active: false,
         sort_order,
         review_status: 'PENDING_REVIEW',
@@ -274,6 +287,7 @@ async function updateService(req, res) {
   const {
     title, description, duration_minutes, price, currency, is_active, format, cluster, home_visit_areas,
     event_starts_at, capacity, event_venue_name, event_address, event_postcode, event_city, video_link,
+    learning_points, baby_welcome, stroller_access,
   } = req.body;
 
   if (title !== undefined && title.trim().length > 80) {
@@ -411,6 +425,16 @@ async function updateService(req, res) {
       return res.status(400).json({ error: 'Video link must be a valid URL starting with http:// or https://.' });
     }
 
+    // Learning points are validated whenever they're submitted, and required when a service
+    // becomes an event. An older event edited through the API without sending them keeps what
+    // it has (the expert portal always sends them, so it asks for them on the next edit).
+    let learningPointsClean;
+    if (isEvent && (learning_points !== undefined || service.cluster !== 'EVENT')) {
+      const lp = normaliseLearningPoints(learning_points);
+      if (lp.error) return res.status(400).json({ error: lp.error });
+      learningPointsClean = lp.points;
+    }
+
     if (isEvent) {
       const effectiveDurationMinutes = duration_minutes !== undefined ? parseInt(duration_minutes) : service.duration_minutes;
       const conflictError = await findEventConflictError(expert_id, effectiveEventStartsAt, effectiveDurationMinutes, service.id);
@@ -503,6 +527,17 @@ async function updateService(req, res) {
       ...(isEvent && effectiveFormat !== 'ONLINE' && service.video_link != null && {
         video_link: null,
       }),
+      // Learning points and the baby/stroller switches belong to events only.
+      ...(isEvent && learningPointsClean !== undefined && { learning_points: learningPointsClean }),
+      ...(isEvent && baby_welcome !== undefined     && { baby_welcome: baby_welcome === true }),
+      // Stroller access only makes sense in person — forced off otherwise,
+      // including when an existing event is switched to online.
+      ...(isEvent && (stroller_access !== undefined || effectiveFormat !== 'IN_PERSON') && {
+        stroller_access: effectiveFormat === 'IN_PERSON' && (stroller_access !== undefined ? stroller_access === true : service.stroller_access === true),
+      }),
+      ...(!isEvent && (service.learning_points?.length > 0 || service.baby_welcome || service.stroller_access) && {
+        learning_points: [], baby_welcome: false, stroller_access: false,
+      }),
     };
     // video_link_alert_sent is internal bookkeeping for the 36h missing-link
     // alert job, not reviewable "content" — it always applies live,
@@ -528,6 +563,7 @@ async function updateService(req, res) {
       // real content change resubmits it for review.
       const hasChange = Object.entries(contentData).some(([key, value]) => {
         if (key === 'home_visit_areas') return JSON.stringify(value) !== JSON.stringify(service.home_visit_areas);
+        if (key === 'learning_points') return JSON.stringify(value) !== JSON.stringify(service.learning_points);
         if (key === 'price') return value !== Number(service.price);
         if (key === 'event_starts_at') return value?.getTime() !== service.event_starts_at?.getTime();
         return value !== service[key];
@@ -585,6 +621,10 @@ async function updateService(req, res) {
             event_postcode: service.draft.event_postcode,
             event_city: service.draft.event_city,
             video_link: service.draft.video_link,
+            // Drafts created before these columns existed hold null — fall back to live.
+            learning_points: service.draft.learning_points ?? service.learning_points,
+            baby_welcome: service.draft.baby_welcome ?? service.baby_welcome,
+            stroller_access: service.draft.stroller_access ?? service.stroller_access,
           }
         : {
             title: service.title,
@@ -601,6 +641,9 @@ async function updateService(req, res) {
             event_postcode: service.event_postcode,
             event_city: service.event_city,
             video_link: service.video_link,
+            learning_points: service.learning_points,
+            baby_welcome: service.baby_welcome,
+            stroller_access: service.stroller_access,
           };
       const proposedContent = { ...draftBaseline, ...contentData };
       serviceDraft = await prisma.serviceDraft.upsert({
