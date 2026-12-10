@@ -14,6 +14,7 @@ const { usesExpertAddress, isHomeVisit } = require('../constants/format');
 const { practiceAddressLine } = require('../utils/countryName');
 const { syncExpertCurrencyOnReturn, syncExpertCurrencyFromWebhook } = require('../services/expertCurrency.service');
 const { PAYOUT_HOLD_MS } = require('../constants/payouts');
+const { ensureManualPayouts } = require('../services/payoutSchedule.service');
 
 // ─── Step 1 & 2: Expert clicks connect — create Stripe onboarding link ────────
 //
@@ -88,9 +89,8 @@ async function createConnectLink(req, res) {
     // date, so a booking made well ahead of the session would be paid out before
     // it takes place. Payout scheduling isn't part of the v2 Core Accounts
     // schema — fall back to the v1 endpoint, which still accepts v2 account IDs.
-    await stripe.accounts.update(accountId, {
-      settings: { payouts: { schedule: { interval: 'manual' } } },
-    }).catch((e) => console.error('[Stripe] payout schedule update failed:', e.message));
+    await ensureManualPayouts(accountId)
+      .catch((e) => console.error('[Stripe] payout schedule update failed:', e.message));
 
     const accountLink = await stripe.v2.core.accountLinks.create({
       account: accountId,
