@@ -53,6 +53,7 @@ app.get('/', (_req, res) => {
 const { verifyEmailConnection } = require('./utils/email');
 const { startCleanupJob }        = require('./jobs/cleanupPendingBookings');
 const { startPayoutJob } = require('./jobs/processPayouts');
+const { startEnforceManualPayoutsJob } = require('./jobs/enforceManualPayouts');
 const { startReminderJob }       = require('./jobs/sendReminders');
 const { startEventReminderJob }  = require('./jobs/sendEventReminders');
 const { startMarkCompletedJob }  = require('./jobs/markCompletedBookings');
@@ -71,6 +72,7 @@ app.listen(PORT, () => {
   verifyEmailConnection();
   startCleanupJob();
   startPayoutJob();
+  startEnforceManualPayoutsJob();
   startReminderJob();
   startEventReminderJob();
   startMarkCompletedJob();
