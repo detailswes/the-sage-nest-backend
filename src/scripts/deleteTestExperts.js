@@ -26,6 +26,9 @@
  *
  * Example:
  *   node src/scripts/deleteTestExperts.js 5,6 --confirm
+ *
+ * Bookings are payment records and the database refuses to cascade into them.
+ * For a test expert that has bookings, --delete-bookings must also be passed.
  */
 
 const path = require('path');
@@ -35,6 +38,7 @@ const prisma = require('../prisma/client');
 const webflowService = require('../services/webflow.service');
 
 const CONFIRM = process.argv.includes('--confirm');
+const DELETE_BOOKINGS = process.argv.includes('--delete-bookings');
 const idArg = process.argv[2];
 
 async function main() {
@@ -73,6 +77,12 @@ async function main() {
     console.log(`  stripe_account_id: ${expert.stripe_account_id || '(none)'}`);
     console.log(`  webflow_item_id: ${expert.webflow_item_id || '(not synced)'}`);
 
+    // Checked before the Webflow cleanup so a refused expert is left untouched.
+    if (CONFIRM && expert._count.bookings > 0 && !DELETE_BOOKINGS) {
+      console.log('  → SKIPPED: has bookings. Pass --delete-bookings only if they are all test bookings.\n');
+      continue;
+    }
+
     if (CONFIRM) {
       if (expert.webflow_item_id) {
         console.log('  → cleaning up Webflow (expert + any synced services) first…');
@@ -87,7 +97,10 @@ async function main() {
         }
       }
 
-      await prisma.user.delete({ where: { id: expert.user.id } });
+      await prisma.$transaction([
+        prisma.booking.deleteMany({ where: { expert_id: expert.id } }),
+        prisma.user.delete({ where: { id: expert.user.id } }),
+      ]);
       console.log(`  → deleted (user ${expert.user.id} + cascade)\n`);
     } else {
       console.log('');
