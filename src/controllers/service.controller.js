@@ -709,6 +709,18 @@ async function deleteService(req, res) {
       return res.status(404).json({ error: 'Service not found' });
     }
 
+    // Deleting a service cascades to its bookings, which are payment records
+    // (and would skip refunds, emails and payouts). Any booking at all — past,
+    // cancelled or in checkout — blocks deletion.
+    const bookingCount = await prisma.booking.count({ where: { service_id: service.id } });
+    if (bookingCount > 0) {
+      return res.status(409).json({
+        error: 'This has bookings, so it cannot be deleted. Cancel the event or appointments first, or switch it to inactive to stop new bookings.',
+        code: 'HAS_BOOKINGS',
+        booking_count: bookingCount,
+      });
+    }
+
     const webflowItemId = service.webflow_item_id;
     await prisma.service.delete({ where: { id: parseInt(id) } });
 
@@ -719,6 +731,10 @@ async function deleteService(req, res) {
 
     return res.json({ message: 'Service deleted' });
   } catch (err) {
+    // A booking made between the count above and the delete: the database refuses it.
+    if (err.code === 'P2003') {
+      return res.status(409).json({ error: 'This has bookings, so it cannot be deleted.', code: 'HAS_BOOKINGS' });
+    }
     console.error(err);
     return res.status(500).json({ error: 'Server error' });
   }

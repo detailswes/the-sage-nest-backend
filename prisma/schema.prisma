@@ -336,11 +336,12 @@ model Booking {
   completed_at             DateTime?
   currency                 String         @default("EUR")
   payment_expires_at       DateTime?
-  expert                   Expert         @relation("ExpertBookings", fields: [expert_id], references: [id], onDelete: Cascade)
-  parent                   User           @relation("ParentBookings", fields: [parent_id], references: [id], onDelete: Cascade)
+  // Restrict on all three: bookings are payment records, so no delete may cascade into them.
+  expert                   Expert         @relation("ExpertBookings", fields: [expert_id], references: [id], onDelete: Restrict)
+  parent                   User           @relation("ParentBookings", fields: [parent_id], references: [id], onDelete: Restrict)
   rescheduled_from         Booking?       @relation("BookingReschedule", fields: [rescheduled_from_id], references: [id])
   rescheduled_to           Booking[]      @relation("BookingReschedule")
-  service                  Service        @relation(fields: [service_id], references: [id], onDelete: Cascade)
+  service                  Service        @relation(fields: [service_id], references: [id], onDelete: Restrict)
   notifications            Notification[]
   review                   Review?
   late_notifications       LateNotification[]

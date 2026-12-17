@@ -1554,6 +1554,8 @@ async function getUpcomingAppointments(req, res) {
         expert_id,
         scheduled_at: { gt: now },
         status: "CONFIRMED",
+        // Events have their own tab (GET /bookings/events)
+        service: { OR: [{ cluster: null }, { cluster: { not: "EVENT" } }] },
       },
       orderBy: { scheduled_at: "asc" },
       take: 10,
@@ -1617,6 +1619,51 @@ async function getCalendarBookings(req, res) {
 //
 // Every parent currently booked into one event (any non-cancelled booking).
 // Attendees never see each other — this is an expert-only view.
+async function getExpertEvents(req, res) {
+  try {
+    const expertId = await getExpertIdForUser(req.user.id);
+    if (!expertId) return res.status(404).json({ error: "Expert profile not found" });
+
+    const events = await prisma.service.findMany({
+      where: {
+        expert_id: expertId,
+        cluster: "EVENT",
+        event_starts_at: { gt: new Date() },
+        OR: [{ review_status: "APPROVED" }, { bookings: { some: {} } }],
+      },
+      orderBy: { event_starts_at: "asc" },
+      select: {
+        id: true,
+        title: true,
+        format: true,
+        capacity: true,
+        is_active: true,
+        event_starts_at: true,
+        duration_minutes: true,
+        bookings: {
+          where: { status: { in: ["PENDING", "CONFIRMED", "PENDING_PAYMENT", "CANCELLED", "REFUNDED"] } },
+          orderBy: { created_at: "asc" },
+          include: {
+            parent: { select: { name: true, email: true } },
+            service: {
+              select: {
+                title: true, duration_minutes: true, format: true, cluster: true,
+                event_venue_name: true, event_address: true, event_postcode: true, event_city: true,
+              },
+            },
+            consent: { select: BILLING_SNAPSHOT_SELECT },
+          },
+        },
+      },
+    });
+
+    return res.json(events);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: "Server error" });
+  }
+}
+
 async function getEventAttendees(req, res) {
   const { serviceId } = req.params;
 
@@ -2491,6 +2538,7 @@ module.exports = {
   expertCancelBooking,
   expertCancelEvent,
   getEventAttendees,
+  getExpertEvents,
   getUpcomingAppointments,
   getPastAppointments,
   getCalendarBookings,

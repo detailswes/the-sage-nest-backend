@@ -2243,13 +2243,13 @@ async function gdprDeleteExpert(req, res) {
     const upcomingBookingCount = await prisma.booking.count({
       where: {
         expert_id: expert.id,
-        status: "CONFIRMED",
+        status: { in: ["CONFIRMED", "PENDING_PAYMENT"] },
         scheduled_at: { gt: new Date() },
       },
     });
     if (upcomingBookingCount > 0) {
       return res.status(409).json({
-        error: `This account cannot be deleted. The expert has ${upcomingBookingCount} upcoming confirmed booking${upcomingBookingCount !== 1 ? "s" : ""} that must be cancelled first.`,
+        error: `This account cannot be deleted. The expert has ${upcomingBookingCount} upcoming booking${upcomingBookingCount !== 1 ? "s" : ""} that must be cancelled first.`,
         code: "UPCOMING_BOOKINGS",
         upcoming_booking_count: upcomingBookingCount,
       });
@@ -2262,6 +2262,16 @@ async function gdprDeleteExpert(req, res) {
       return res.status(409).json({
         error: `This account cannot be deleted until all pending payouts have cleared. ${pendingPayoutCount} payout${pendingPayoutCount !== 1 ? "s are" : " is"} still pending.`,
         code: "PENDING_PAYOUTS",
+      });
+    }
+
+    const openTxCount = await prisma.booking.count({
+      where: { expert_id: expert.id, OR: [{ refund_status: "pending" }, { is_disputed: true }] },
+    });
+    if (openTxCount > 0) {
+      return res.status(409).json({
+        error: `This account cannot be deleted until all pending refunds and open disputes are resolved. ${openTxCount} unresolved transaction${openTxCount !== 1 ? "s" : ""} found.`,
+        code: "PENDING_TRANSACTIONS",
       });
     }
 
@@ -2332,6 +2342,9 @@ async function gdprDeleteExpert(req, res) {
       where: { expert_id: expert.id, transfer_status: "pending" },
       data: { transfer_status: "skipped" },
     });
+
+    // Stop new bookings. Services are kept so their past bookings survive.
+    await prisma.service.updateMany({ where: { expert_id: expert.id }, data: { is_active: false } });
 
     // ── 3. Delete uploaded files ───────────────────────────────────────────────
     const filesToDelete = [

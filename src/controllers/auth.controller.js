@@ -1091,11 +1091,11 @@ async function deleteAccount(req, res) {
     });
 
     if (expert) {
-      // Block: upcoming confirmed bookings — parents have paid for these sessions
+      // Block: upcoming bookings — paid, or a parent is paying right now
       const upcomingBookingCount = await prisma.booking.count({
         where: {
           expert_id: expert.id,
-          status: "CONFIRMED",
+          status: { in: ["CONFIRMED", "PENDING_PAYMENT"] },
           scheduled_at: { gt: new Date() },
         },
       });
@@ -1115,6 +1115,17 @@ async function deleteAccount(req, res) {
         return res.status(409).json({
           error: "You have a pending payout. Please wait for it to clear (typically within 24 hours of a completed session) before deleting your account.",
           has_pending_payout: true,
+        });
+      }
+
+      // Block: refunds still in flight or open disputes
+      const openTxCount = await prisma.booking.count({
+        where: { expert_id: expert.id, OR: [{ refund_status: "pending" }, { is_disputed: true }] },
+      });
+      if (openTxCount > 0) {
+        return res.status(409).json({
+          error: "You have a pending refund or an open dispute. Please wait for it to be resolved before deleting your account.",
+          has_pending_transactions: true,
         });
       }
 
@@ -1170,7 +1181,9 @@ async function deleteAccount(req, res) {
       if (expert.insurance) {
         await prisma.insurance.delete({ where: { expert_id: expert.id } });
       }
-      await prisma.service.deleteMany({ where: { expert_id: expert.id } });
+      // Services are deactivated, never deleted: deleting one cascades to its
+      // bookings, which must be retained.
+      await prisma.service.updateMany({ where: { expert_id: expert.id }, data: { is_active: false } });
       await prisma.availability.deleteMany({ where: { expert_id: expert.id } });
       await prisma.availabilityBlock.deleteMany({ where: { expert_id: expert.id } });
       await prisma.savedExpert.deleteMany({ where: { expert_id: expert.id } });
