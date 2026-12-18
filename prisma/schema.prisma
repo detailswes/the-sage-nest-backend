@@ -334,6 +334,8 @@ model Booking {
   refunded_at              DateTime?
   expert_note              String?
   completed_at             DateTime?
+  // Set once when the post-consultation rating email has been claimed/sent (one per booking).
+  rating_email_sent_at     DateTime?
   currency                 String         @default("EUR")
   payment_expires_at       DateTime?
   // Restrict on all three: bookings are payment records, so no delete may cascade into them.

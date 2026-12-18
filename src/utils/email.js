@@ -24,6 +24,13 @@ const {
   newBookingNotificationEmailSubject,
 } = require("./email_templates/newBookingNotificationEmail");
 const {
+  consultationRatingEmailHtml,
+  consultationRatingEmailSubject,
+  consultationRatingEmailText,
+} = require("./email_templates/consultationRatingEmail");
+const { formatDateTime: formatRatingDateTime } = require("./emailDateTimeFormat");
+const { formatBookingRef: formatRatingBookingRef } = require("./bookingRef");
+const {
   bookingReminderEmailHtml,
   bookingReminderEmailSubject,
 } = require("./email_templates/bookingReminderEmail");
@@ -1948,7 +1955,53 @@ const sendEventCmsNotification = ({ kind, service }) => {
 };
 
 
+/**
+ * Consultation rating email — sent once to the parent, 24h after a 1:1
+ * consultation ends. The button opens the Tally form for the booking's
+ * language (URLs come from TALLY_EN / TALLY_IT) with only the
+ * booking reference appended. Returns false (nothing sent) if the form URL
+ * for that language isn't configured.
+ */
+const sendConsultationRatingEmail = async ({
+  to,
+  parentName,
+  scheduledAt,
+  bookingId,
+  timezone,
+  language,
+}) => {
+  const lang = language === "it" ? "it" : "en";
+  const baseUrl = ((lang === "it" ? process.env.TALLY_IT : process.env.TALLY_EN) || "").trim();
+  if (!baseUrl) {
+    console.error(`[Rating] TALLY_${lang.toUpperCase()} is not set — rating email not sent (booking ${bookingId})`);
+    return false;
+  }
+  // Env value is either the bare form URL or one already ending in "?ref=".
+  const refValue = encodeURIComponent(formatRatingBookingRef(bookingId));
+  const ratingUrl = /[?&]ref=$/.test(baseUrl)
+    ? `${baseUrl}${refValue}`
+    : `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}ref=${refValue}`;
+  const parentFirstName = parentName?.trim().split(/\s+/)[0] || (lang === "it" ? "a te" : "there");
+  const { dateStr } = formatRatingDateTime(scheduledAt, timezone, lang);
+  await sendEmail({
+    to,
+    subject: consultationRatingEmailSubject({ language: lang }),
+    text: consultationRatingEmailText({ parentFirstName, sessionDate: dateStr, bookingId, ratingUrl, language: lang }),
+    html: consultationRatingEmailHtml({
+      parentFirstName,
+      sessionDate: dateStr,
+      bookingId,
+      ratingUrl,
+      language: lang,
+      clientUrl: process.env.CLIENT_URL,
+      contactEmail: CONTACT_EMAIL,
+      supportEmail: SUPPORT_EMAIL,
+    }),
+  });
+  return true;
+};
 module.exports = {
+  sendConsultationRatingEmail,
   sendEmail,
   sendEventCmsNotification,
   sendMarketingEmail,
