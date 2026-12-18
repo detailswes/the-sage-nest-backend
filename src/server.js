@@ -57,6 +57,7 @@ const { startEnforceManualPayoutsJob } = require('./jobs/enforceManualPayouts');
 const { startReminderJob }       = require('./jobs/sendReminders');
 const { startEventReminderJob }  = require('./jobs/sendEventReminders');
 const { startMarkCompletedJob }  = require('./jobs/markCompletedBookings');
+const { startRatingEmailJob }    = require('./jobs/sendRatingEmails');
 const { startWebflowSyncJob }    = require('./jobs/webflowSyncJob');
 const { startEventWebflowJob }  = require('./jobs/eventWebflowJob');
 const { startTokenCleanupJob }   = require('./jobs/cleanupExpiredTokens');
@@ -76,6 +77,7 @@ app.listen(PORT, () => {
   startReminderJob();
   startEventReminderJob();
   startMarkCompletedJob();
+  startRatingEmailJob();
   startWebflowSyncJob();
   startEventWebflowJob();
   startTokenCleanupJob();
