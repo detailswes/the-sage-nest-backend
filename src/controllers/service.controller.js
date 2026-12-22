@@ -6,6 +6,7 @@ const { countryKeyFromIso, sanitizeHomeVisitAreas } = require('../constants/home
 const { logAudit } = require('../utils/auditLog');
 const { zonedToUTC, parseWallClockDateTime } = require('../utils/timezone');
 const { normaliseLearningPoints } = require('../utils/eventLearningPoints');
+const { resendEventLinkToParticipants } = require('../jobs/sendEventReminders');
 
 const VALID_FORMATS    = SERVICE_FORMATS;
 const VALID_CLUSTERS   = ['FOR_PARENTS', 'FOR_BABY', 'FOR_FAMILY', 'PACKAGE', 'GIFT', 'EVENT'];
@@ -273,7 +274,10 @@ async function listServices(req, res) {
     const services = await prisma.service.findMany({
       where: { expert_id },
       orderBy: { sort_order: 'asc' },
-      include: { draft: true },
+      include: {
+        draft: true,
+        _count: { select: { bookings: { where: { status: { in: ['PENDING', 'CONFIRMED', 'PENDING_PAYMENT'] } } } } },
+      },
     });
     return res.json(services);
   } catch (err) {
@@ -281,6 +285,17 @@ async function listServices(req, res) {
     return res.status(500).json({ error: 'Server error' });
   }
 }
+
+// Does a proposed content value differ from what the service currently holds?
+function contentDiffers(service, key, value) {
+  if (key === 'home_visit_areas') return JSON.stringify(value) !== JSON.stringify(service.home_visit_areas);
+  if (key === 'learning_points') return JSON.stringify(value) !== JSON.stringify(service.learning_points);
+  if (key === 'price') return value !== Number(service.price);
+  if (key === 'event_starts_at') return value?.getTime() !== service.event_starts_at?.getTime();
+  return value !== service[key];
+}
+
+const EVENT_LOCKED_ERROR = "This event already has bookings, so its date, time, format and venue can't be changed. To change them, cancel the event (everyone is refunded and notified) and create a new one.";
 
 async function updateService(req, res) {
   const { id } = req.params;
@@ -367,7 +382,12 @@ async function updateService(req, res) {
         wallClock.year, wallClock.month, wallClock.day,
         wallClock.hour, wallClock.minute, expert.timezone || 'UTC',
       );
-      if (eventStartsAtDate.getTime() < Date.now() + EVENT_MIN_LEAD_TIME_MS) {
+      // The 24h lead time applies to a date being set or moved — not to a date that is
+      // simply resent unchanged, or nothing (e.g. adding a missing video link) could
+      // be saved in the last 24h before the event.
+      const unchanged = [service.event_starts_at, service.draft?.event_starts_at]
+        .some((d) => d && d.getTime() === eventStartsAtDate.getTime());
+      if (!unchanged && eventStartsAtDate.getTime() < Date.now() + EVENT_MIN_LEAD_TIME_MS) {
         return res.status(400).json({ error: EVENT_LEAD_TIME_ERROR });
       }
     }
@@ -439,6 +459,25 @@ async function updateService(req, res) {
       const effectiveDurationMinutes = duration_minutes !== undefined ? parseInt(duration_minutes) : service.duration_minutes;
       const conflictError = await findEventConflictError(expert_id, effectiveEventStartsAt, effectiveDurationMinutes, service.id);
       if (conflictError) return res.status(409).json({ error: conflictError });
+    }
+
+    // Once an event has bookings, what those people agreed to can't change under
+    // them — participants would not be told, and their bookings would keep the old
+    // date. To change any of this the professional cancels the event (everyone is
+    // refunded and emailed) and creates a new one.
+    if (service.cluster === 'EVENT') {
+      const liveBookings = await prisma.booking.count({
+        where: { service_id: service.id, status: { in: ['PENDING', 'CONFIRMED', 'PENDING_PAYMENT'] } },
+      });
+      if (liveBookings > 0) {
+        const norm = (v) => (v || '').trim();
+        const sameDate = eventStartsAtDate === undefined || eventStartsAtDate.getTime() === service.event_starts_at?.getTime();
+        const sameVenue = [['event_venue_name', event_venue_name], ['event_address', event_address], ['event_postcode', event_postcode], ['event_city', event_city]]
+          .every(([key, value]) => value === undefined || norm(value) === norm(service[key]));
+        if (!isEvent || effectiveFormat !== service.format || !sameDate || !sameVenue) {
+          return res.status(409).json({ error: EVENT_LOCKED_ERROR, code: 'EVENT_HAS_BOOKINGS' });
+        }
+      }
     }
 
     // Currency is locked to the expert's confirmed account currency. The only
@@ -544,12 +583,31 @@ async function updateService(req, res) {
     // independent of the draft/review system, via operationalData below.
     // Any change that touches the link (set, edited, cleared, or format
     // switched away from it) restarts the "already nagged about this" state.
-    const videoLinkTouched = 'video_link' in contentData;
+    // An online event's link applies to the live event straight away instead of
+    // waiting for admin review: it is only a URL, and the 24h reminder reads the
+    // live value — a link stuck in review at that moment would reach no one.
+    // (A format change still travels with the rest of the draft.)
+    const videoLinkLive = service.review_status === 'APPROVED' && isEvent && service.cluster === 'EVENT'
+      && service.format === 'ONLINE' && effectiveFormat === 'ONLINE' && video_link !== undefined;
+    const newVideoLink = videoLinkLive ? ((video_link || '').trim() || null) : undefined;
+    if (videoLinkLive) delete contentData.video_link;
+
+    // The form resubmits every field on each save; on an approved service with no
+    // draft pending, drop the ones that didn't change so a link-only (or no-op)
+    // edit doesn't open an empty admin review.
+    if (service.review_status === 'APPROVED' && !service.draft) {
+      for (const [key, value] of Object.entries(contentData)) {
+        if (!contentDiffers(service, key, value)) delete contentData[key];
+      }
+    }
+
+    const videoLinkTouched = videoLinkLive ? newVideoLink !== service.video_link : 'video_link' in contentData;
     const hasContentFields = Object.keys(contentData).length > 0;
     const operationalData = {
       ...(currency !== undefined     && { currency }),
       ...(isRealignment && price !== undefined && { price: parseFloat(price) }),
       ...(is_active !== undefined    && { is_active }),
+      ...(videoLinkLive              && { video_link: newVideoLink }),
       ...(videoLinkTouched           && { video_link_alert_sent: false }),
     };
 
@@ -561,13 +619,7 @@ async function updateService(req, res) {
       // Never-yet-approved, or previously rejected: there's no live version
       // to protect, so content edits land straight on the row itself. Any
       // real content change resubmits it for review.
-      const hasChange = Object.entries(contentData).some(([key, value]) => {
-        if (key === 'home_visit_areas') return JSON.stringify(value) !== JSON.stringify(service.home_visit_areas);
-        if (key === 'learning_points') return JSON.stringify(value) !== JSON.stringify(service.learning_points);
-        if (key === 'price') return value !== Number(service.price);
-        if (key === 'event_starts_at') return value?.getTime() !== service.event_starts_at?.getTime();
-        return value !== service[key];
-      });
+      const hasChange = Object.entries(contentData).some(([key, value]) => contentDiffers(service, key, value));
       updated = await prisma.service.update({
         where: { id: parseInt(id) },
         data: {
@@ -661,6 +713,13 @@ async function updateService(req, res) {
       logAudit(req.user.id, 'SERVICE_SUBMITTED_FOR_REVIEW', 'SERVICE', service.id);
     }
 
+    // Link added/changed inside the last 24h: participants who already got the
+    // reminder get it again with the right link.
+    if (videoLinkLive && newVideoLink && newVideoLink !== service.video_link) {
+      resendEventLinkToParticipants(service.id)
+        .catch((e) => console.error('[EventReminders] Link update re-send failed:', e.message));
+    }
+
     // Fire-and-forget Webflow sync — only for services on APPROVED experts,
     // and only reflects the live row (content edits pending in a draft don't
     // sync until approved).
@@ -721,7 +780,22 @@ async function deleteService(req, res) {
       });
     }
 
-    const webflowItemId = service.webflow_item_id;
+    // Events live in their own Webflow collection and are archived, never deleted.
+    // Do it while the row still exists, and refuse to delete if it didn't work —
+    // otherwise the listing would stay on the website with nothing left to manage it.
+    if (service.cluster === 'EVENT' && service.webflow_item_id && !service.webflow_archived_at
+        && process.env.WEBFLOW_EVENTS_COLLECTION_ID) {
+      await webflowService.archiveEvent(service.id);
+      const after = await prisma.service.findUnique({ where: { id: service.id }, select: { webflow_archived_at: true } });
+      if (!after?.webflow_archived_at) {
+        return res.status(502).json({
+          error: "We couldn't remove this event from the website just now, so it has not been deleted. Please try again in a few minutes.",
+          code: 'WEBFLOW_ARCHIVE_FAILED',
+        });
+      }
+    }
+
+    const webflowItemId = service.cluster === 'EVENT' ? null : service.webflow_item_id;
     await prisma.service.delete({ where: { id: parseInt(id) } });
 
     if (webflowItemId) {

@@ -1137,6 +1137,26 @@ async function approveService(req, res) {
     let updated;
     if (service.draft) {
       const draft = service.draft;
+      if (service.cluster === "EVENT") {
+        const liveBookings = await prisma.booking.count({
+          where: { service_id: service.id, status: { in: ["PENDING", "CONFIRMED", "PENDING_PAYMENT"] } },
+        });
+        const same = (a, b) => (a ?? null) === (b ?? null);
+        const changesLocked =
+          (draft.event_starts_at !== null && draft.event_starts_at.getTime() !== service.event_starts_at?.getTime()) ||
+          (draft.format !== null && draft.format !== service.format) ||
+          (draft.cluster !== null && draft.cluster !== service.cluster) ||
+          !same(draft.event_venue_name ?? service.event_venue_name, service.event_venue_name) ||
+          !same(draft.event_address ?? service.event_address, service.event_address) ||
+          !same(draft.event_postcode ?? service.event_postcode, service.event_postcode) ||
+          !same(draft.event_city ?? service.event_city, service.event_city);
+        if (liveBookings > 0 && changesLocked) {
+          return res.status(409).json({
+            error: "This event has bookings since the change was proposed, and the proposal changes its date, format or venue. Reject it — the professional should cancel the event and create a new one.",
+            code: "EVENT_HAS_BOOKINGS",
+          });
+        }
+      }
       [updated] = await prisma.$transaction([
         prisma.service.update({
           where: { id: service.id },
@@ -1157,7 +1177,9 @@ async function approveService(req, res) {
             event_address: draft.event_address !== null ? draft.event_address : service.event_address,
             event_postcode: draft.event_postcode !== null ? draft.event_postcode : service.event_postcode,
             event_city: draft.event_city !== null ? draft.event_city : service.event_city,
-            video_link: draft.video_link !== null ? draft.video_link : service.video_link,
+            // The live link wins: it is edited directly now, so an older draft must
+            // not overwrite it. A draft's link only fills a gap.
+            video_link: service.video_link ?? draft.video_link,
             // null = the draft predates these fields → keep what's live.
             learning_points: draft.learning_points ?? service.learning_points,
             baby_welcome: draft.baby_welcome ?? service.baby_welcome,
@@ -1165,7 +1187,7 @@ async function approveService(req, res) {
             // A draft only ever proposes video_link alongside other content —
             // if it actually changed what's live, the missing-link alert's
             // "already nagged" state must restart for the newly-live value.
-            ...(draft.video_link !== null && draft.video_link !== service.video_link && { video_link_alert_sent: false }),
+            ...(service.video_link == null && draft.video_link != null && { video_link_alert_sent: false }),
           },
         }),
         prisma.serviceDraft.delete({ where: { service_id: service.id } }),

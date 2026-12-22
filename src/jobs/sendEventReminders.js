@@ -2,6 +2,31 @@ const cron = require('node-cron');
 const prisma = require('../prisma/client');
 const { sendEventReminderEmail, sendEventVideoLinkMissingAlertEmail } = require('../utils/email');
 
+const REMINDER_INCLUDE = {
+  parent: { select: { name: true, email: true, language: true, timezone: true, notify_session_reminder: true } },
+  expert: { select: { timezone: true, user: { select: { name: true } } } },
+  service: { select: { title: true, format: true, event_venue_name: true, event_address: true, event_postcode: true, event_city: true, video_link: true } },
+};
+
+function sendReminder(booking, what) {
+  return sendEventReminderEmail({
+    to: booking.parent.email,
+    parentName: booking.parent.name,
+    expertName: booking.expert?.user?.name || 'Expert',
+    eventTitle: booking.service.title,
+    format: booking.service.format,
+    scheduledAt: booking.scheduled_at,
+    eventVenueName: booking.service.event_venue_name,
+    eventAddress: booking.service.event_address,
+    eventPostcode: booking.service.event_postcode,
+    eventCity: booking.service.event_city,
+    videoLink: booking.service.video_link,
+    bookingId: booking.id,
+    recipientTimezone: booking.parent.timezone || booking.expert?.timezone,
+    language: booking.parent.language,
+  }).catch((e) => console.error(`[EventReminders] ${what} failed (booking ${booking.id}):`, e.message));
+}
+
 // ─── 24h event reminder (parent only — see sendReminders.js for 1:1 sessions,
 // which this job's bookings are explicitly excluded from) ─────────────────────
 //
@@ -20,11 +45,7 @@ async function runEventReminders() {
       reminder_24h_sent: false,
       service: { cluster: 'EVENT' },
     },
-    include: {
-      parent: { select: { name: true, email: true, language: true, timezone: true, notify_session_reminder: true } },
-      expert: { select: { timezone: true, user: { select: { name: true } } } },
-      service: { select: { title: true, format: true, event_venue_name: true, event_address: true, event_postcode: true, event_city: true, video_link: true } },
-    },
+    include: REMINDER_INCLUDE,
   });
 
   if (due.length === 0) return;
@@ -37,24 +58,13 @@ async function runEventReminders() {
     });
     if (claimed.count === 0) continue; // another server already claimed it
 
-    if (!booking.parent?.email || booking.parent.notify_session_reminder === false) continue;
+    if (!booking.parent?.email) continue;
+    // The reminder is the only message that carries an online event's video link,
+    // so it is a service message the "session reminder" opt-out cannot switch off.
+    // (In-person events only remind about the venue, so the opt-out still applies.)
+    if (booking.parent.notify_session_reminder === false && booking.service.format !== 'ONLINE') continue;
 
-    sendEventReminderEmail({
-      to: booking.parent.email,
-      parentName: booking.parent.name,
-      expertName: booking.expert?.user?.name || 'Expert',
-      eventTitle: booking.service.title,
-      format: booking.service.format,
-      scheduledAt: booking.scheduled_at,
-      eventVenueName: booking.service.event_venue_name,
-      eventAddress: booking.service.event_address,
-      eventPostcode: booking.service.event_postcode,
-      eventCity: booking.service.event_city,
-      videoLink: booking.service.video_link,
-      bookingId: booking.id,
-      recipientTimezone: booking.parent.timezone || booking.expert?.timezone,
-      language: booking.parent.language,
-    }).catch((e) => console.error(`[EventReminders] 24h reminder failed (booking ${booking.id}):`, e.message));
+    sendReminder(booking, '24h reminder');
   }
 }
 
@@ -102,6 +112,32 @@ async function runVideoLinkAlerts() {
   }
 }
 
+// ─── Link added/changed after the reminder went out ────────────────────────────
+//
+// The 24h reminder is sent once. If the professional adds or changes the video
+// link afterwards (inside the last 24h), re-send the reminder — now carrying the
+// right link — to the participants who already got one. Bookings whose reminder
+// hasn't gone out yet are left to the normal job, which reads the live link.
+async function resendEventLinkToParticipants(serviceId) {
+  const now = new Date();
+  const in24h = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  const bookings = await prisma.booking.findMany({
+    where: {
+      service_id: serviceId,
+      status: 'CONFIRMED',
+      scheduled_at: { gt: now, lte: in24h },
+      reminder_24h_sent: true,
+      service: { cluster: 'EVENT', format: 'ONLINE', video_link: { not: null } },
+    },
+    include: REMINDER_INCLUDE,
+  });
+  for (const booking of bookings) {
+    if (!booking.parent?.email) continue;
+    await sendReminder(booking, 'video-link update');
+  }
+  return bookings.length;
+}
+
 // ─── Schedule ─────────────────────────────────────────────────────────────────
 function startEventReminderJob() {
   // Same 5-min cadence as the other reminder/alert jobs.
@@ -121,4 +157,4 @@ function startEventReminderJob() {
   console.log('[EventReminders] Event reminder + missing-link alert job scheduled (runs every 5 min)');
 }
 
-module.exports = { startEventReminderJob, runEventReminders, runVideoLinkAlerts };
+module.exports = { startEventReminderJob, runEventReminders, runVideoLinkAlerts, resendEventLinkToParticipants };

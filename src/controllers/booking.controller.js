@@ -10,6 +10,7 @@ const { practiceAddressLine } = require("../utils/countryName");
 const { upsertMarketingConsent, syncMarketingConsentToBrevo } = require("../utils/marketingConsent");
 const { createRefundWithFallback } = require("../utils/stripeRefund");
 const { refundTierPercent } = require("../utils/refundPolicy");
+const { shouldReopenAfterCancellation } = require("../utils/eventCapacity");
 const { PAYOUT_HOLD_MS } = require("../constants/payouts");
 const {
   sendBookingCancellationNotification,
@@ -1081,7 +1082,6 @@ async function cancelBooking(req, res) {
     // count is also what the expert-notification email (E/F) reports as
     // spots remaining, so it's computed unconditionally for events, not only
     // when the event happened to be full.
-    const eventWasFull = isEvent && !booking.service.is_active;
     let stillBookedCount = null;
     if (isEvent && booking.service.capacity) {
       stillBookedCount = await prisma.booking.count({
@@ -1090,7 +1090,7 @@ async function cancelBooking(req, res) {
           status: { in: ["PENDING", "CONFIRMED", "PENDING_PAYMENT"] },
         },
       });
-      if (eventWasFull && stillBookedCount < booking.service.capacity) {
+      if (shouldReopenAfterCancellation({ isActive: booking.service.is_active, capacity: booking.service.capacity, stillBookedCount })) {
         await prisma.service.update({ where: { id: booking.service.id }, data: { is_active: true } });
       }
     }
@@ -2234,7 +2234,8 @@ async function performExpertCancellation(booking, actingUserId, { sendExpertConf
     );
 
     // Same as a parent self-cancelling: freeing one attendee's spot on an
-    // event that auto-deactivated when full should reopen it, unless the
+    // event that auto-closed because it was full should reopen it (an event the
+    // expert switched off by hand stays off), unless the
     // caller is cancelling the whole event (expertCancelEvent forces
     // is_active back to false once its loop finishes).
     if (booking.service.cluster === "EVENT" && !booking.service.is_active && booking.service.capacity) {
@@ -2244,7 +2245,7 @@ async function performExpertCancellation(booking, actingUserId, { sendExpertConf
           status: { in: ["PENDING", "CONFIRMED", "PENDING_PAYMENT"] },
         },
       });
-      if (stillBookedCount < booking.service.capacity) {
+      if (shouldReopenAfterCancellation({ isActive: booking.service.is_active, capacity: booking.service.capacity, stillBookedCount })) {
         await prisma.service.update({ where: { id: booking.service.id }, data: { is_active: true } });
       }
     }
