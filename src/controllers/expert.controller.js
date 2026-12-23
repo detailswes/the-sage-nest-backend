@@ -1,4 +1,5 @@
 const prisma = require('../prisma/client');
+const { signDocRecord, signExpertDocuments } = require('../utils/signedUrl');
 const { encryptIban, decryptIban } = require('../utils/encryption');
 const { uploadFile, deleteFile } = require('../utils/storage');
 const { syncExpert } = require('../services/webflow.service');
@@ -47,7 +48,7 @@ async function getMyProfile(req, res) {
     if (expert.business_info?.iban) {
       expert.business_info.iban = decryptIban(expert.business_info.iban);
     }
-    return res.json(expert);
+    return res.json(signExpertDocuments(expert));
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Server error' });
@@ -306,18 +307,46 @@ async function getMyProfileDraft(req, res) {
 }
 
 async function getExpertById(req, res) {
-  const { id } = req.params;
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isInteger(id)) return res.status(404).json({ error: 'Expert not found' });
 
   try {
-    const expert = await prisma.expert.findUnique({
-      where: { id: parseInt(id) },
-      include: {
-        user: { select: { name: true, email: true } },
-        services: { where: { is_active: true, review_status: 'APPROVED' }, orderBy: { sort_order: 'asc' } },
-        availability: true,
-        qualifications: { orderBy: { created_at: 'asc' } },
-        certifications: { orderBy: { created_at: 'asc' } },
-        insurance: true,
+    // PUBLIC endpoint — unauthenticated. Everything returned here is readable by
+    // anyone on the internet, so this is an explicit WHITELIST (`select`), never
+    // `include`/whole-row. Do not add email, stripe_account_id, street/postcode,
+    // document URLs, notes, review/rejection fields, Webflow internals or
+    // video_link here. Fields are limited to what BookPage.jsx actually reads.
+    // Only approved + published experts are served (same gate as listExperts), so
+    // pending / suspended / GDPR-wiped profiles are not enumerable by id.
+    const expert = await prisma.expert.findFirst({
+      where: { id, status: 'APPROVED', is_published: true },
+      select: {
+        id: true,
+        profile_image: true,
+        summary: true,
+        bio: true,
+        position: true,
+        expertise: true,
+        languages: true,
+        address_city: true,
+        address_country: true,
+        advance_booking_days: true,
+        is_health_professional: true,
+        webflow_slug: true,
+        user: { select: { name: true } },
+        services: {
+          where: { is_active: true, review_status: 'APPROVED' },
+          orderBy: { sort_order: 'asc' },
+          select: {
+            id: true, expert_id: true, title: true, description: true,
+            duration_minutes: true, price: true, currency: true,
+            cluster: true, format: true, home_visit_areas: true, sort_order: true,
+            // Event display fields. NOT video_link (private join link, attendees only).
+            event_starts_at: true, capacity: true, event_venue_name: true,
+            event_address: true, event_postcode: true, event_city: true,
+            learning_points: true, baby_welcome: true, stroller_access: true,
+          },
+        },
         // Only the country is exposed publicly — it's the booking flow's
         // billing trigger (spec v1.7 §3: billing block driven by the EXPERT's
         // country, not the parent's). No other BusinessInfo field is public.
@@ -418,7 +447,7 @@ async function addQualification(req, res) {
         document_url: newDocUrl,
       },
     });
-    return res.status(201).json(qualification);
+    return res.status(201).json(signDocRecord(qualification));
   } catch (err) {
     await deleteFile(newDocUrl);
     console.error(err);
@@ -455,7 +484,7 @@ async function updateQualification(req, res) {
     // DB update succeeded — safe to delete old document now
     if (newDocUrl) await deleteFile(existing.document_url);
 
-    return res.json(updated);
+    return res.json(signDocRecord(updated));
   } catch (err) {
     await deleteFile(newDocUrl);
     console.error(err);
@@ -509,7 +538,7 @@ async function addCertification(req, res) {
         document_url: newDocUrl,
       },
     });
-    return res.status(201).json(certification);
+    return res.status(201).json(signDocRecord(certification));
   } catch (err) {
     await deleteFile(newDocUrl);
     console.error(err);
@@ -546,7 +575,7 @@ async function updateCertification(req, res) {
     // DB update succeeded — safe to delete old document now
     if (newDocUrl) await deleteFile(existing.document_url);
 
-    return res.json(updated);
+    return res.json(signDocRecord(updated));
   } catch (err) {
     await deleteFile(newDocUrl);
     console.error(err);
@@ -624,7 +653,7 @@ async function saveInsurance(req, res) {
     // DB update succeeded — safe to delete old document now
     if (newDocUrl) await deleteFile(existing?.document_url);
 
-    return res.json(insurance);
+    return res.json(signDocRecord(insurance));
   } catch (err) {
     await deleteFile(newDocUrl);
     console.error(err);

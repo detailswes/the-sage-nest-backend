@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { signExpertDocuments } = require('../utils/signedUrl');
 const ExcelJS = require("exceljs");
 const { uploadFile, deleteFile } = require("../utils/storage");
 const { decryptIban } = require("../utils/encryption");
@@ -50,7 +51,8 @@ const VALID_CLUSTERS = ["FOR_PARENTS", "FOR_BABY", "FOR_FAMILY", "PACKAGE", "GIF
 // ─── Expert list ──────────────────────────────────────────────────────────────
 
 async function listExperts(req, res) {
-  const isAdmin = !!req.user;
+  // Role check, not just "has a token": any logged-in parent used to hit the admin branch.
+  const isAdmin = req.user?.role === "ADMIN";
 
   const page = Math.max(1, parseInt(req.query.page) || 1);
   const limit = Math.min(
@@ -191,6 +193,7 @@ async function listExperts(req, res) {
 
       data.forEach((e) => {
         if (e.business_info?.iban) e.business_info.iban = decryptIban(e.business_info.iban);
+        signExpertDocuments(e);
       });
 
       // DAC7 threshold flags — single batch query for all experts on this page.
@@ -990,6 +993,7 @@ async function getExpertDetail(req, res) {
     if (expert.business_info?.iban) {
       expert.business_info.iban = decryptIban(expert.business_info.iban);
     }
+    signExpertDocuments(expert);
 
     // DAC7 threshold check for the current calendar year.
     // Threshold: 30+ qualifying transactions OR gross earnings >= 2,000. The DAC7
