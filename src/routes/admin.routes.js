@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { authenticate, authenticateOptional, requireAdmin } = require('../middleware/auth.middleware');
+const { authenticate, requireAdmin } = require('../middleware/auth.middleware');
 const documentUpload = require('../middleware/documentUpload.middleware');
 const {
   listExperts,
@@ -60,11 +60,13 @@ const {
   retryAllWebflowSyncFailures,
 } = require('../controllers/admin.controller');
 
-// ── Public routes (no auth required) ─────────────────────────────────────────
-router.get('/experts', authenticateOptional, listExperts);
-
-// All admin routes require authentication + admin role
+// All admin routes require authentication + admin role.
+// NOTE: GET /admin/experts used to be public (authenticateOptional) and returned full
+// business_info (decrypted IBAN, TIN, DOB) + document URLs to anonymous callers.
+// The public expert list is GET /experts — keep this one admin-only.
 router.use(authenticate, requireAdmin);
+
+router.get('/experts', listExperts);
 
 // ── Notifications ─────────────────────────────────────────────────────────────
 router.get('/notifications', getAdminNotifications);
