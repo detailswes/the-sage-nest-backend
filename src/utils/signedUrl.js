@@ -16,7 +16,7 @@ const crypto = require('crypto');
 // code can be deployed BEFORE token auth is switched on in the Bunny dashboard.
 
 const PRIVATE_SEGMENT = '/documents/';
-const TTL_SECONDS = 60 * 60; // 1 hour — long enough to open a doc, short enough to limit sharing
+const TTL_SECONDS = 10 * 60; // 10 minutes — links are regenerated on every page load, so this is invisible to users
 
 function signDocumentUrl(url, ttlSeconds = TTL_SECONDS) {
   const key = process.env.BUNNY_TOKEN_KEY;
