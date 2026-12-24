@@ -3,6 +3,7 @@ const router = express.Router();
 const { authenticate } = require('../middleware/auth.middleware');
 const upload = require('../middleware/upload.middleware');
 const documentUpload = require('../middleware/documentUpload.middleware');
+const { verifyImage, verifyDocument } = require('../middleware/verifyFileContent.middleware');
 const {
   listExperts,
   getMyProfile, updateMyProfile, getExpertById, uploadProfileImage,
@@ -29,20 +30,20 @@ router.post('/me/profile-image', authenticate, (req, res, next) => {
     }
     next();
   });
-}, uploadProfileImage);
+}, verifyImage, uploadProfileImage);
 
 // ── Qualifications ────────────────────────────────────────────────────────────
-router.post('/me/qualifications', authenticate, documentUpload.single('document'), addQualification);
-router.put('/me/qualifications/:id', authenticate, documentUpload.single('document'), updateQualification);
+router.post('/me/qualifications', authenticate, documentUpload.single('document'), verifyDocument, addQualification);
+router.put('/me/qualifications/:id', authenticate, documentUpload.single('document'), verifyDocument, updateQualification);
 router.delete('/me/qualifications/:id', authenticate, deleteQualification);
 
 // ── Certifications ────────────────────────────────────────────────────────────
-router.post('/me/certifications', authenticate, documentUpload.single('document'), addCertification);
-router.put('/me/certifications/:id', authenticate, documentUpload.single('document'), updateCertification);
+router.post('/me/certifications', authenticate, documentUpload.single('document'), verifyDocument, addCertification);
+router.put('/me/certifications/:id', authenticate, documentUpload.single('document'), verifyDocument, updateCertification);
 router.delete('/me/certifications/:id', authenticate, deleteCertification);
 
 // ── Insurance ─────────────────────────────────────────────────────────────────
-router.put('/me/insurance', authenticate, documentUpload.single('document'), saveInsurance);
+router.put('/me/insurance', authenticate, documentUpload.single('document'), verifyDocument, saveInsurance);
 router.delete('/me/insurance', authenticate, deleteInsurance);
 
 // ── Business Information ───────────────────────────────────────────────────────

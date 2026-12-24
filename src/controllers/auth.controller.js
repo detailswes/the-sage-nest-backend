@@ -702,7 +702,7 @@ async function forgotPassword(req, res) {
     const user = await prisma.user.findUnique({ where: { email } });
 
     // Reject unknown (or deleted) accounts up front so the client can say so,
-    // instead of faking "email sent". passwordResetLimiter bounds enumeration probing.
+    // instead of faking "email sent". passwordResetIpLimiter bounds enumeration probing.
     if (!user || user.account_deleted) {
       return res.status(404).json({
         error: "No account found with this email address.",

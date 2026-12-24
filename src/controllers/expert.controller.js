@@ -392,7 +392,7 @@ async function uploadProfileImage(req, res) {
     const existing = await prisma.expert.findUnique({ where: { user_id: req.user.id } });
     oldImageUrl = existing?.profile_image || null;
 
-    newImageUrl = await uploadFile(req.file.buffer, req.user.id, req.file.originalname, 'images');
+    newImageUrl = await uploadFile(req.file.buffer, req.user.id, 'images');
 
     const expert = await prisma.expert.update({
       where: { user_id: req.user.id },
@@ -436,7 +436,7 @@ async function addQualification(req, res) {
     if (!expert) return res.status(404).json({ error: 'Expert profile not found' });
 
     if (req.file) {
-      newDocUrl = await uploadFile(req.file.buffer, req.user.id, req.file.originalname, 'documents');
+      newDocUrl = await uploadFile(req.file.buffer, req.user.id, 'documents');
     }
 
     const qualification = await prisma.qualification.create({
@@ -470,7 +470,7 @@ async function updateQualification(req, res) {
     }
 
     if (req.file) {
-      newDocUrl = await uploadFile(req.file.buffer, req.user.id, req.file.originalname, 'documents');
+      newDocUrl = await uploadFile(req.file.buffer, req.user.id, 'documents');
     }
 
     const updated = await prisma.qualification.update({
@@ -528,7 +528,7 @@ async function addCertification(req, res) {
     if (!expert) return res.status(404).json({ error: 'Expert profile not found' });
 
     if (req.file) {
-      newDocUrl = await uploadFile(req.file.buffer, req.user.id, req.file.originalname, 'documents');
+      newDocUrl = await uploadFile(req.file.buffer, req.user.id, 'documents');
     }
 
     const certification = await prisma.certification.create({
@@ -561,7 +561,7 @@ async function updateCertification(req, res) {
     }
 
     if (req.file) {
-      newDocUrl = await uploadFile(req.file.buffer, req.user.id, req.file.originalname, 'documents');
+      newDocUrl = await uploadFile(req.file.buffer, req.user.id, 'documents');
     }
 
     const updated = await prisma.certification.update({
@@ -629,7 +629,7 @@ async function saveInsurance(req, res) {
     const existing = await prisma.insurance.findUnique({ where: { expert_id: expert.id } });
 
     if (req.file) {
-      newDocUrl = await uploadFile(req.file.buffer, req.user.id, req.file.originalname, 'documents');
+      newDocUrl = await uploadFile(req.file.buffer, req.user.id, 'documents');
     }
 
     // First creation requires a document
@@ -815,9 +815,8 @@ async function listExperts(_req, res) {
         summary:        true,
         position:       true,
         // session_format — managed per-service
-        address_street:    true,
+        // PUBLIC endpoint: city only, never street or postcode (can be a home address).
         address_city:      true,
-        address_postcode:  true,
         languages:         true,
         user: {
           select: { name: true },

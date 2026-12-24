@@ -2113,8 +2113,8 @@ async function bumpLegalDocument(req, res) {
     }
 
     [newFileUrlEn, newFileUrlIt] = await Promise.all([
-      uploadFile(enFile.buffer, req.user.id, enFile.originalname, 'legal-documents'),
-      uploadFile(itFile.buffer, req.user.id, itFile.originalname, 'legal-documents'),
+      uploadFile(enFile.buffer, req.user.id, 'legal-documents'),
+      uploadFile(itFile.buffer, req.user.id, 'legal-documents'),
     ]);
 
     const created = await prisma.legalDocument.create({

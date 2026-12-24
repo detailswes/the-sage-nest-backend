@@ -2,19 +2,23 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { uploadToBunny, deleteFromBunny } = require('./bunnyStorage');
+const { detectFileType } = require('./fileType');
 
 const LOCAL_UPLOADS_DIR = path.join(__dirname, '../../uploads');
 
 const STORAGE_PROVIDER = process.env.STORAGE_PROVIDER;
 
-function generateFileName(userId, originalName) {
-  const ext = path.extname(originalName).toLowerCase() || '.bin';
+function generateFileName(userId, ext) {
   const rand = crypto.randomBytes(8).toString('hex');
-  return `usr_${userId}_${rand}${ext}`;
+  return `usr_${userId}_${rand}.${ext}`;
 }
 
-async function uploadFile(buffer, userId, originalName, folder) {
-  const fileName = generateFileName(userId, originalName);
+// The extension decides how the file is served, so it comes from the content,
+// never from the client's filename.
+async function uploadFile(buffer, userId, folder) {
+  const ext = detectFileType(buffer);
+  if (!ext) throw new Error('Unsupported file type');
+  const fileName = generateFileName(userId, ext);
 
   if (STORAGE_PROVIDER === 'bunny') {
     const filePath = folder ? `${folder}/${fileName}` : fileName;
