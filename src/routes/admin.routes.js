@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { authenticate, requireAdmin } = require('../middleware/auth.middleware');
 const documentUpload = require('../middleware/documentUpload.middleware');
+const { verifyDocument } = require('../middleware/verifyFileContent.middleware');
 const {
   listExperts,
   approveExpert,
@@ -123,7 +124,7 @@ router.post('/bookings/:id/mark-transfer-resolved', markTransferResolved);
 
 // ── Legal documents ───────────────────────────────────────────────────────────
 router.get('/legal-documents',      getLegalDocuments);
-router.post('/legal-documents/bump', documentUpload.fields([{ name: 'document_en', maxCount: 1 }, { name: 'document_it', maxCount: 1 }]), bumpLegalDocument);
+router.post('/legal-documents/bump', documentUpload.fields([{ name: 'document_en', maxCount: 1 }, { name: 'document_it', maxCount: 1 }]), verifyDocument, bumpLegalDocument);
 
 // ── Audit log ─────────────────────────────────────────────────────────────────
 router.get('/audit-log', getAuditLog);   // ?entityId=X&entityType=EXPERT&page=1

@@ -67,6 +67,19 @@ const passwordResetLimiter = rateLimit({
   message:         { error: 'Too many password reset requests. Please try again in an hour.' },
 });
 
+// ─── Password reset request: 10 per IP per hour ──────────────────────────────
+// The per-email limit above gives every address its own bucket, so it cannot stop
+// one client testing many addresses to find out which have accounts.
+const passwordResetIpLimiter = rateLimit({
+  windowMs:        60 * 60 * 1000,
+  max:             10,
+  standardHeaders: true,
+  legacyHeaders:   false,
+  keyGenerator:    ipKey,
+  store:           makeStore('rl:pwreset-ip:'),
+  message:         { error: 'Too many password reset requests. Please try again in an hour.' },
+});
+
 // ─── OTP resend: 5 per IP per 15 minutes ─────────────────────────────────────
 const otpResendLimiter = rateLimit({
   windowMs:        15 * 60 * 1000,
@@ -107,6 +120,7 @@ const resetPasswordLimiter = rateLimit({
 module.exports = {
   registrationLimiter,
   passwordResetLimiter,
+  passwordResetIpLimiter,
   otpResendLimiter,
   loginLimiter,
   resetPasswordLimiter,
