@@ -12,6 +12,7 @@ const { createRefundWithFallback } = require("../utils/stripeRefund");
 const { refundTierPercent } = require("../utils/refundPolicy");
 const { shouldReopenAfterCancellation } = require("../utils/eventCapacity");
 const { PAYOUT_HOLD_MS } = require("../constants/payouts");
+const { expertBookingView, parentBookingView } = require("../utils/bookingView");
 const {
   sendBookingCancellationNotification,
   sendParentCancellationConfirmationEmail,
@@ -41,6 +42,31 @@ const BILLING_SNAPSHOT_SELECT = {
   billing_country: true,
   billing_fiscal_code: true,
   billing_no_fiscal_code: true,
+};
+
+// Service and practice-address fields for parent-facing booking responses. No video_link:
+// the join link is emailed once a booking is paid.
+const PARENT_SERVICE_SELECT = {
+  title: true,
+  duration_minutes: true,
+  is_active: true,
+  format: true,
+  price: true,
+  currency: true,
+  // Tells event bookings from session bookings (policy, cancel copy, labels, venue).
+  cluster: true,
+  event_venue_name: true,
+  event_address: true,
+  event_postcode: true,
+  event_city: true,
+};
+const PARENT_EXPERT_SELECT = {
+  profile_image: true,
+  address_street: true,
+  address_city: true,
+  address_postcode: true,
+  address_country: true,
+  business_info: { select: { address_country: true } },
 };
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
@@ -783,12 +809,13 @@ async function getBookingById(req, res) {
           select: { id: true, name: true, email: true },
         },
         expert: {
-          include: {
-            user: { select: { id: true, name: true, account_deleted: true } },
-            business_info: { select: { address_country: true } },
+          select: {
+            ...PARENT_EXPERT_SELECT,
+            user_id: true,
+            user: { select: { name: true, account_deleted: true } },
           },
         },
-        service: true,
+        service: { select: PARENT_SERVICE_SELECT },
         consent: { select: BILLING_SNAPSHOT_SELECT },
       },
     });
@@ -802,11 +829,8 @@ async function getBookingById(req, res) {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    if (!isExpert) delete booking.expert_note;
-    // Invoicing details are for the assigned expert's invoicing use only —
-    // not shown back to the parent in their own view.
-    if (!isExpert) delete booking.consent;
-    return res.json(booking);
+    delete booking.expert.user_id;
+    return res.json(isExpert ? expertBookingView(booking) : parentBookingView(booking));
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: "Server error" });
@@ -818,37 +842,15 @@ async function getMyBookings(req, res) {
   try {
     const bookings = await prisma.booking.findMany({
       where: { parent_id: req.user.id },
-      omit: { expert_note: true },
       orderBy: { scheduled_at: "desc" },
       include: {
         expert: {
           select: {
-            profile_image: true,
-            address_street: true,
-            address_city: true,
-            address_postcode: true,
-            address_country: true,
-            business_info: { select: { address_country: true } },
+            ...PARENT_EXPERT_SELECT,
             user: { select: { name: true, account_deleted: true } },
           },
         },
-        service: {
-          select: {
-            title: true,
-            duration_minutes: true,
-            is_active: true,
-            format: true,
-            price: true,
-            currency: true,
-            // Lets the parent dashboard tell event bookings from session
-            // bookings (policy, cancel copy, labels, venue).
-            cluster: true,
-            event_venue_name: true,
-            event_address: true,
-            event_postcode: true,
-            event_city: true,
-          },
-        },
+        service: { select: PARENT_SERVICE_SELECT },
         // The parent's own saved time zone — times on the dashboard are shown
         // in it (named), same rule as the transactional emails.
         parent: { select: { timezone: true } },
@@ -859,7 +861,7 @@ async function getMyBookings(req, res) {
         },
       },
     });
-    return res.json(bookings);
+    return res.json(bookings.map(parentBookingView));
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: "Server error" });
@@ -1572,7 +1574,7 @@ async function getUpcomingAppointments(req, res) {
       },
     });
 
-    return res.json(bookings);
+    return res.json(bookings.map(expertBookingView));
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: "Server error" });
@@ -1608,7 +1610,7 @@ async function getCalendarBookings(req, res) {
       },
     });
 
-    return res.json(bookings);
+    return res.json(bookings.map(expertBookingView));
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: "Server error" });
@@ -1657,7 +1659,7 @@ async function getExpertEvents(req, res) {
       },
     });
 
-    return res.json(events);
+    return res.json(events.map((e) => ({ ...e, bookings: e.bookings.map(expertBookingView) })));
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: "Server error" });
@@ -1817,7 +1819,7 @@ async function getPastAppointments(req, res) {
       }),
     ]);
 
-    return res.json({ bookings, total, page, pages: Math.ceil(total / limit) });
+    return res.json({ bookings: bookings.map(expertBookingView), total, page, pages: Math.ceil(total / limit) });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: "Server error" });
@@ -2122,7 +2124,7 @@ async function markSessionLinkSent(req, res) {
       data: { session_link_sent: true },
     });
 
-    return res.json(updated);
+    return res.json(expertBookingView(updated));
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: "Server error" });
