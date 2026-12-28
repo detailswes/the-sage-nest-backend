@@ -1,6 +1,14 @@
 const jwt = require('jsonwebtoken');
 const prisma = require('../prisma/client');
 
+// Access tokens carry no `purpose`. Single-step tokens signed with the same secret (the 2FA
+// otp_token) do, and must never work as a login.
+function verifyAccessToken(token) {
+  const decoded = jwt.verify(token, process.env.JWT_SECRET);
+  if (decoded.purpose) throw new Error('Not an access token');
+  return decoded;
+}
+
 function authenticate(req, res, next) {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
@@ -10,8 +18,7 @@ function authenticate(req, res, next) {
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = decoded;
+    req.user = verifyAccessToken(token);
     next();
   } catch (err) {
     return res.status(401).json({ error: 'Invalid or expired token' });
@@ -50,7 +57,7 @@ function authenticateOptional(req, _res, next) {
   const token = authHeader && authHeader.split(' ')[1];
   if (token) {
     try {
-      req.user = jwt.verify(token, process.env.JWT_SECRET);
+      req.user = verifyAccessToken(token);
     } catch (_) {
       // Invalid/expired token — treat as unauthenticated
     }
